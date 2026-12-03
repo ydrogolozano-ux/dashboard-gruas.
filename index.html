@@ -197,6 +197,28 @@ h1{margin:3px 0 3px;font-size:26px;line-height:1.1;color:var(--navy)}
 .daily-target-table .cutoff{background:#fff3a6!important;box-shadow:inset 2px 0 0 #f3c623,inset -2px 0 0 #f3c623;font-weight:800}
 .daily-target-table .cutoff-top{border-top:2px solid #f3c623}.daily-target-table .cutoff-bottom{border-bottom:2px solid #f3c623}
 
+/* ---------- EUoA por grúa ---------- */
+.euoa-card{margin-top:12px}
+.euoa-formula-box{display:flex;align-items:center;gap:24px;flex-wrap:wrap;margin:6px 0 10px;padding:12px 16px;border:1px solid #e6eaf0;border-radius:6px;background:#fafbfc}
+.euoa-formula{display:flex;align-items:center;gap:10px;font-family:"Times New Roman",Georgia,serif;font-size:18px;color:#101828}
+.euoa-formula .frac{display:inline-flex;flex-direction:column;align-items:center;text-align:center}
+.euoa-formula .frac span:first-child{border-bottom:1.5px solid #101828;padding:0 6px 3px}
+.euoa-formula .frac span:last-child{padding:3px 6px 0}
+.euoa-formula-note{font-size:10px;color:#667085;line-height:1.6}
+.euoa-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:8px}
+.euoa-kpi{background:#f8fafc;border:1px solid #e3e8ef;border-left:4px solid #98a2b3;border-radius:7px;padding:9px 12px}
+.euoa-kpi span{display:block;font-size:9px;font-weight:800;letter-spacing:.5px}
+.euoa-kpi strong{display:block;font-size:20px;color:var(--navy);margin-top:4px}
+.euoa-kpi small{display:block;font-size:9px;color:#98a2b3;margin-top:2px}
+.euoa-kpi.camion{border-left-color:#003f9e}.euoa-kpi.camion span{color:#003f9e}
+.euoa-kpi.semi{border-left-color:#f47b2a}.euoa-kpi.semi span{color:#f47b2a}
+.euoa-kpi.tadano{border-left-color:#12a9df}.euoa-kpi.tadano span{color:#12a9df}
+.daily-target-table .label-avail{color:#475467;font-weight:800}
+.euoa-chart-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin:4px 0 6px}
+.euoa-chart-title{font-size:11px;font-weight:800;color:#475467}
+#euoaChart{width:100%;height:auto;min-width:900px;display:block}
+.daily-target-table .euoa-acum{background:#f2f5f8;font-weight:800;border-left:2px solid #d7dde5}
+
 .productivity-control-card{
   background:#fff;
   border:1px solid var(--line);
@@ -1090,6 +1112,43 @@ body.auth-locked > *:not(#supabaseAuthGate){visibility:hidden!important}
     </div>
   </section>
 
+  <section class="curve-card euoa-card">
+    <div class="curve-card-head">
+      <div>
+        <div class="card-kicker">EUoA · EFECTIVIDAD DE USO DE ACTIVO</div>
+        <h2>EUoA POR GRÚA – HORAS EFECTIVAS / HORAS DISPONIBLES</h2>
+        <div class="daily-target-sub">Horas efectivas tomadas del cuadro <b>Horas efectivas por grúa – respecto a Target</b> · Horas disponibles: <b>10 h</b> de lunes a jueves y <b>8 h</b> los viernes</div>
+      </div>
+    </div>
+    <div class="euoa-formula-box">
+      <div class="euoa-formula">
+        <i>EUoA</i> =
+        <span class="frac"><span>Horas efectivas de trabajo</span><span>Horas disponibles</span></span>
+        &times; 100
+      </div>
+      <div class="euoa-formula-note">
+        <b>Horas disponibles:</b> Lunes a Jueves = 10 h · Viernes = 8 h<br>
+        <b>EUoA acumulado</b> = &Sigma; horas efectivas &divide; &Sigma; horas disponibles del periodo (hasta la Fecha de Corte)
+      </div>
+    </div>
+    <div class="euoa-kpis" id="euoaKpis"></div>
+    <div class="euoa-chart-head">
+      <div class="euoa-chart-title">Evolución del EUoA acumulado por grúa vs Target</div>
+      <div class="legend-line">
+        <span><i class="l-production"></i>EUoA Camión Grúa 23 TN</span>
+        <span><i class="l-semi"></i>EUoA Grua Semitrailer 20 TN</span>
+        <span><i class="l-tadano"></i>EUoA Tadano 60 TN</span>
+        <span><i class="l-target"></i>Target EUoA</span>
+      </div>
+    </div>
+    <div class="daily-target-wrap" style="margin-bottom:8px">
+      <svg id="euoaChart" viewBox="0 0 1200 420" role="img" aria-label="EUoA acumulado por grúa respecto al target"></svg>
+    </div>
+    <div class="daily-target-table-wrap">
+      <table class="daily-target-table" id="euoaTable"></table>
+    </div>
+  </section>
+
 
   <div class="curve-note">
     <b>Criterio:</b> la Curva "S" utiliza directamente los acumulados de la pestaña <b>Curva "S"</b> del Excel; se muestran únicamente días laborables y
@@ -1919,11 +1978,116 @@ function dailySeries(start,end){
   }));
 }
 
+// EUoA = Horas efectivas de trabajo / Horas disponibles × 100
+// Horas disponibles: Lun–Jue 10 h, Vie 8 h (sáb/dom sin horas disponibles).
+function euoaAvailableHours(date){
+  const d=dateObj(date).getUTCDay();
+  if(d>=1&&d<=4) return 10;
+  if(d===5) return 8;
+  return 0;
+}
+function renderEuoa(series,cutoff){
+  const table=document.getElementById("euoaTable"),kpis=document.getElementById("euoaKpis");
+  if(!table||!kpis) return;
+  if(!series.length){table.innerHTML="";kpis.innerHTML="";return;}
+  const cranes=[
+    {label:"EUoA Camión Grúa 23 TN",short:"CAMIÓN GRÚA 23 TN",key:"Camión Grúa 23 TN",cls:"label-camion",k:"camion"},
+    {label:"EUoA Grua Semitrailer 20 TN",short:"GRUA SEMITRAILER 20 TN",key:"Grua Semitrailer 20 TN",cls:"label-semi",k:"semi"},
+    {label:"EUoA Tadano 60 TN",short:"TADANO 60 TN",key:"Tadano 60 TN",cls:"label-tadano",k:"tadano"}
+  ];
+  const pct=v=>v==null?"—":(Number(v)||0).toFixed(1)+"%";
+  const totalAvail=series.reduce((a,p)=>a+euoaAvailableHours(p.date),0);
+  const acum={};
+  cranes.forEach(c=>{
+    const hrs=series.reduce((a,p)=>a+(Number(p[c.key])||0),0);
+    acum[c.key]={hrs,pct:totalAvail>0?hrs/totalAvail*100:null};
+  });
+  kpis.innerHTML=cranes.map(c=>`<div class="euoa-kpi ${c.k}"><span>EUoA ${c.short}</span><strong>${pct(acum[c.key].pct)}</strong><small>${fmt2(acum[c.key].hrs)} h efectivas / ${fmt2(totalAvail)} h disponibles · ${dateLabel(series[0].date)} → ${dateLabel(series[series.length-1].date)}</small></div>`).join("");
+
+  const days=["Dom","Lun","Mar","Mié","Jue","Vie","Sáb"];
+  const cc=p=>p.date===cutoff?"cutoff":"";
+  let out=`<thead><tr class="date-row"><th>Fecha</th>`;
+  series.forEach(p=>out+=`<th class="${p.date===cutoff?"cutoff cutoff-top":""}">${dateLabel(p.date)}</th>`);
+  out+=`<th class="euoa-acum">Acumulado</th></tr><tr class="weekday-row"><th>Día</th>`;
+  series.forEach(p=>out+=`<th class="${cc(p)}">${days[dateObj(p.date).getUTCDay()]}</th>`);
+  out+=`<th class="euoa-acum">Periodo</th></tr></thead><tbody>`;
+  out+=`<tr><th class="label-avail">Horas disponibles</th>`;
+  series.forEach(p=>out+=`<td class="${cc(p)}">${fmt2(euoaAvailableHours(p.date))}</td>`);
+  out+=`<td class="euoa-acum">${fmt2(totalAvail)}</td></tr>`;
+  cranes.forEach((c,ci)=>{
+    out+=`<tr><th class="${c.cls}">${c.label}</th>`;
+    series.forEach(p=>{
+      const av=euoaAvailableHours(p.date);
+      const v=av>0?(Number(p[c.key])||0)/av*100:null;
+      out+=`<td class="${p.date===cutoff?"cutoff"+(ci===cranes.length-1?" cutoff-bottom":""):""}${p.projected?" projected-cell":""}">${pct(v)}</td>`;
+    });
+    out+=`<td class="euoa-acum ${c.cls}">${pct(acum[c.key].pct)}</td></tr>`;
+  });
+  table.innerHTML=out+"</tbody>";
+  renderEuoaChart(series,cutoff,cranes);
+}
+
+// Gráfico: EUoA acumulado día a día (Σ horas efectivas / Σ horas disponibles) vs Target EUoA
+// (Target Diario / horas disponibles, acumulado del mismo modo).
+function renderEuoaChart(series,cutoff,cranes){
+  const svg=document.getElementById("euoaChart");
+  if(!svg) return;
+  while(svg.firstChild) svg.removeChild(svg.firstChild);
+  if(!series.length) return;
+  const W=1200,H=420,L=72,R=95,T=40,B=60,PW=W-L-R,PH=H-T-B;
+  const colors={"Camión Grúa 23 TN":CURVA_COLORS.camion,"Grua Semitrailer 20 TN":CURVA_COLORS.semitrailer,"Tadano 60 TN":CURVA_COLORS.tadano};
+  let avail=0,tgt=0;const sums={};cranes.forEach(c=>sums[c.key]=0);
+  const pts=series.map(p=>{
+    avail+=euoaAvailableHours(p.date);tgt+=Number(p.target)||0;
+    const o={date:p.date,projected:!!p.projected,target:avail>0?tgt/avail*100:0};
+    cranes.forEach(c=>{sums[c.key]+=Number(p[c.key])||0;o[c.key]=avail>0?sums[c.key]/avail*100:0;});
+    return o;
+  });
+  const x=i=>L+(pts.length===1?PW/2:i/(pts.length-1)*PW);
+  const y=v=>T+PH-(Math.max(0,Math.min(100,v))/100)*PH;
+  svg.appendChild(svgEl("rect",{x:0,y:0,width:W,height:H,fill:"#fff"}));
+  for(let t=0;t<=100;t+=20){
+    svg.appendChild(svgEl("line",{x1:L,y1:y(t),x2:W-R,y2:y(t),stroke:"#dfe4ea","stroke-width":1}));
+    svg.appendChild(svgEl("text",{x:L-10,y:y(t)+4,"text-anchor":"end",fill:"#667085","font-size":11},t+"%"));
+  }
+  const step=Math.max(1,Math.ceil(pts.length/16));
+  pts.forEach((p,i)=>{
+    if(i%step===0||i===pts.length-1){
+      svg.appendChild(svgEl("line",{x1:x(i),y1:T,x2:x(i),y2:T+PH,stroke:"#eef1f4","stroke-width":1}));
+      svg.appendChild(svgEl("text",{x:x(i),y:H-B+22,"text-anchor":"middle",fill:"#667085","font-size":10},shortDateLabel(p.date)));
+    }
+  });
+  const ci=pts.findIndex(p=>p.date===cutoff);
+  if(ci>=0){
+    const cx=x(ci),bw=pts.length===1?28:Math.max(24,PW/Math.max(pts.length-1,1));
+    const x0=Math.max(L,cx-bw/2),x1=Math.min(W-R,cx+bw/2);
+    svg.appendChild(svgEl("rect",{x:x0,y:T,width:Math.max(1,x1-x0),height:PH,fill:"#fff3a6",opacity:"0.72"}));
+    svg.appendChild(svgEl("line",{x1:cx,y1:T,x2:cx,y2:T+PH,stroke:"#f3c623","stroke-width":2,"stroke-dasharray":"5 4"}));
+    svg.appendChild(svgEl("text",{x:cx,y:T-12,"text-anchor":"middle",fill:"#7a5a00","font-size":10,"font-weight":"800"},"CORTE "+shortDateLabel(cutoff)));
+  }
+  svg.appendChild(svgEl("text",{x:L,y:22,fill:"#475467","font-size":11,"font-weight":"700"},"EUoA acumulado (%)"));
+  svg.appendChild(svgEl("text",{x:L+(W-R-L)/2,y:H-12,"text-anchor":"middle",fill:"#667085","font-size":10},"Fecha"));
+  const specs=[...cranes.map(c=>({key:c.key,color:colors[c.key],w:3})),{key:"target",color:CURVA_COLORS.target,w:2.5,dash:"9 6"}];
+  specs.forEach(sp=>{
+    for(let i=1;i<pts.length;i++){
+      svg.appendChild(svgEl("line",{x1:x(i-1),y1:y(pts[i-1][sp.key]),x2:x(i),y2:y(pts[i][sp.key]),stroke:sp.color,"stroke-width":sp.w,"stroke-linecap":"round",
+        "stroke-dasharray":sp.dash||((pts[i-1].projected||pts[i].projected)?"7 5":"none")}));
+    }
+    if(!sp.dash) pts.forEach((p,i)=>svg.appendChild(svgEl("circle",{cx:x(i),cy:y(p[sp.key]),r:3,fill:sp.color})));
+  });
+  // Etiquetas del último valor, separadas para evitar solapamientos.
+  const last=pts[pts.length-1],lx=x(pts.length-1)+10;
+  const labels=specs.map(sp=>({color:sp.color,v:last[sp.key],yy:y(last[sp.key])})).sort((a,b)=>a.yy-b.yy);
+  for(let i=1;i<labels.length;i++) if(labels[i].yy-labels[i-1].yy<14) labels[i].yy=labels[i-1].yy+14;
+  labels.forEach(l=>svg.appendChild(svgEl("text",{x:lx,y:l.yy+4,fill:l.color,"font-size":11,"font-weight":"800"},l.v.toFixed(1)+"%")));
+}
+
 function renderDailyTargetChart(start,end,cutoff){
   const svg=document.getElementById("dailyTargetChart");
   while(svg.firstChild) svg.removeChild(svg.firstChild);
   const table=document.getElementById("dailyTargetTable");
   const series=dailySeries(start,end);
+  renderEuoa(series,cutoff);
   if(!series.length){ if(table)table.innerHTML=""; return; }
 
   const W=1200,H=560,L=72,R=55,T=45,B=85,PW=W-L-R,PH=H-T-B;
