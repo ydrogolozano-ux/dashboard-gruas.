@@ -4,7 +4,7 @@ Actualiza index.html desde DATA GRUAS.xlsx sin eliminar la persistencia de filtr
 Requiere openpyxl.
 """
 from pathlib import Path
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 import json
 import math
 import re
@@ -201,9 +201,10 @@ for row in dm_rows[1:]:
     usage.setdefault(d, {})[eq] = 0.0 if us is None else us
 
 # ---------- CURVA S HÍBRIDA: HISTÓRICO + MES ACTUAL ----------
-# Histórico hasta el 12/11/2026: hoja "Curva S Acum".
-# Mes actual 13/11/2026 al 12/12/2026: hoja "Curva S".
-# Desde el 13/11 la curva se reinicia: los acumulados de la hoja Curva "S" se usan directamente, sin sumar el cierre anterior.
+# El periodo va siempre del día 13 al día 12 del mes siguiente y se detecta con las
+# fechas de la fila 29 de la hoja Curva "S" (no hay que escribirlo a mano).
+# Antes del 13: hoja "Curva S Acum". Desde el 13: hoja "Curva S".
+# Desde el 13 la curva se reinicia: los acumulados de la hoja Curva "S" se usan directamente, sin sumar el cierre anterior.
 if 'Curva "S" Acum' not in wb.sheetnames:
     raise RuntimeError('No se encontró la hoja "Curva \\"S\\" Acum" en el Excel.')
 if 'Curva "S"' not in wb.sheetnames:
@@ -211,15 +212,40 @@ if 'Curva "S"' not in wb.sheetnames:
 
 ws_hist = wb['Curva "S" Acum']
 ws_current = wb['Curva "S"']
-historical_cutoff = "2026-11-12"
-current_start = "2026-11-13"
-current_end = "2026-12-12"
+PERIOD_START_DAY = 13
 
-# Leer histórico desde "Curva S Acum", únicamente hasta el 12/11 inclusive.
+def period_start(dk):
+    """Día 13 que inicia el periodo al que pertenece la fecha dk (AAAA-MM-DD)."""
+    y, m, d = map(int, dk.split("-"))
+    if d < PERIOD_START_DAY:
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    return date(y, m, PERIOD_START_DAY)
+
+def show(dk):
+    return datetime.strptime(dk, "%Y-%m-%d").strftime("%d/%m/%Y")
+
+# Periodo actual = el que reúne más fechas en la fila 29 de Curva "S".
+period_count = {}
+for row in ws_current.iter_rows(min_row=29, max_row=29, min_col=3, values_only=True):
+    for v in row:
+        dk = date_key(v)
+        if dk:
+            p = period_start(dk)
+            period_count[p] = period_count.get(p, 0) + 1
+if not period_count:
+    raise RuntimeError('La hoja "Curva S" no contiene fechas en la fila 29. Abre el Excel, guárdalo y vuelve a intentar.')
+
+start_date = min(period_count, key=lambda p: (-period_count[p], p))
+next_year, next_month = (start_date.year + 1, 1) if start_date.month == 12 else (start_date.year, start_date.month + 1)
+end_date = date(next_year, next_month, PERIOD_START_DAY) - timedelta(days=1)
+current_start = start_date.strftime("%Y-%m-%d")
+current_end = end_date.strftime("%Y-%m-%d")
+
+# Leer histórico desde "Curva S Acum", únicamente antes del día 13 de inicio.
 historical = {}
 for c in range(3, ws_hist.max_column + 1):
     dk = date_key(ws_hist.cell(6, c).value) or date_key(ws_hist.cell(7, c).value)
-    if not dk or dk > historical_cutoff:
+    if not dk or dk >= current_start:
         continue
     historical[dk] = {
         "target": num(ws_hist.cell(9, c).value) or 0.0,
@@ -232,11 +258,14 @@ for c in range(3, ws_hist.max_column + 1):
         "daily_tadano": num(ws_hist.cell(12, c).value),
     }
 
-if historical_cutoff not in historical:
-    raise RuntimeError('La hoja "Curva S Acum" no contiene el cierre histórico del 12/11/2026.')
+# Cierre histórico = último día registrado antes del 13 (el 12 puede caer en fin de semana).
+historical_cutoff = max(historical) if historical else ""
+if historical_cutoff < (start_date - timedelta(days=5)).strftime("%Y-%m-%d"):
+    last_hist = show(historical_cutoff) if historical_cutoff else "ninguna"
+    raise RuntimeError(f'La hoja "Curva S Acum" no contiene el cierre del periodo anterior al {show(current_start)}. Última fecha encontrada: {last_hist}.')
 
-# Leer el mes actual desde "Curva S". A partir del 13/11 la curva se reinicia;
-# se usan directamente sus acumulados, sin arrastrar los valores hasta el 12/11.
+# Leer el mes actual desde "Curva S". A partir del 13 la curva se reinicia;
+# se usan directamente sus acumulados, sin arrastrar los valores del periodo anterior.
 current = {}
 for c in range(3, ws_current.max_column + 1):
     dk = date_key(ws_current.cell(29, c).value)
@@ -254,9 +283,12 @@ for c in range(3, ws_current.max_column + 1):
     }
 
 if not current:
-    raise RuntimeError('La hoja "Curva S" no contiene fechas entre el 13/11/2026 y el 12/12/2026.')
+    raise RuntimeError(f'La hoja "Curva S" no contiene fechas entre el {show(current_start)} y el {show(current_end)}.')
 
-# Unir sin duplicar: histórico hasta el 12/11 + mes actual del 13/11 al 12/12.
+# Primer día con datos del periodo (el 13 puede caer en fin de semana).
+first_current = min(current)
+
+# Unir sin duplicar: histórico antes del 13 + periodo actual del 13 al 12.
 merged = dict(historical)
 merged.update(current)
 curve_dates = sorted(merged)
@@ -292,9 +324,9 @@ curva = {
     "defaultStart": curve_dates[0] if curve_dates else "",
     "defaultEnd": current_end if current_end in curve_dates else (curve_dates[-1] if curve_dates else ""),
     "lastActual": last_data,
-    "source": 'Curva reiniciada: Curva "S" Acum hasta 12/11 + Curva "S" desde 13/11 (acumulados propios)',
+    "source": f'Curva reiniciada: Curva "S" Acum hasta {show(historical_cutoff)[:5]} + Curva "S" desde {show(first_current)[:5]} (acumulados propios)',
     "historicalCutoff": historical_cutoff,
-    "currentPeriod": [current_start, current_end],
+    "currentPeriod": [first_current, current_end],
     "projectionEndpointDay": 12
 }
 
@@ -330,7 +362,8 @@ print("DATA:", payload["range"][0], "->", payload["range"][1])
 print("Fechas:", len(dates))
 print("Observaciones para Reporte semanal:", len(report_observations))
 print("DM/Usage:", len(dm_usage))
-print("Curva S (reinicio 13/11):", len(curve_dates), "puntos")
+print("Periodo detectado:", show(current_start), "al", show(current_end))
+print(f"Curva S (reinicio {show(first_current)[:5]}):", len(curve_dates), "puntos")
 if curve_dates:
     end = curve_dates[-1]
     end_values = next((p for p in curve_daily if p["date"] == end), {})
